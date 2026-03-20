@@ -1,0 +1,75 @@
+provider "aws" {
+  region = "ap-southeast-1"
+}
+
+locals {
+  prefix = "faizal-tf-s3.sctp-sandbox.com"
+}
+
+# create s3 bucket
+resource "aws_s3_bucket" "static_bucket" {
+  bucket        = local.prefix
+  force_destroy = true
+}
+
+# allow public access
+resource "aws_s3_bucket_public_access_block" "enable_public_access" {
+  bucket                  = aws_s3_bucket.static_bucket.id
+  block_public_acls       = false
+  block_public_policy     = false
+  ignore_public_acls      = false
+  restrict_public_buckets = false
+}
+
+# public read policy document
+data "aws_iam_policy_document" "allow_public_access" {
+  statement {
+    sid       = "AllowPublicAccess"
+    principals {
+      type        = "AWS"
+      identifiers = ["*"]
+    }
+    effect    = "Allow"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.static_bucket.arn}/*"]
+  }
+}
+
+# attach bucket policy
+resource "aws_s3_bucket_policy" "allow_public_access" {
+  bucket = aws_s3_bucket.static_bucket.id
+  policy = data.aws_iam_policy_document.allow_public_access.json
+
+  depends_on = [aws_s3_bucket_public_access_block.enable_public_access]
+}
+
+# configure website hosting with index and error pages
+resource "aws_s3_bucket_website_configuration" "website" {
+  bucket = aws_s3_bucket.static_bucket.id
+
+  index_document {
+    suffix = "index.html"
+  }
+
+  error_document {
+    key = "error/index.html"
+  }
+}
+
+# fetch route 53 hosted zone
+data "aws_route53_zone" "sctp_zone" {
+  name = "sctp-sandbox.com"
+}
+
+# create route 53 a record pointing to the s3 website
+resource "aws_route53_record" "www" {
+  zone_id = data.aws_route53_zone.sctp_zone.zone_id
+  name    = "faizal-tf-s3" # prefix before sctp-sandbox.com
+  type    = "A"
+
+  alias {
+    name                   = aws_s3_bucket_website_configuration.website.website_domain
+    zone_id                = aws_s3_bucket.static_bucket.hosted_zone_id
+    evaluate_target_health = true
+  }
+}
